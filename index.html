@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Video via Bunny CDN</title>
+  <link rel="preconnect" href="https://iframe.mediadelivery.net" />
+  <style>
+    :root{
+      --bg:#0b0f15; --card:#0f172a; --text:#e5e7eb; --muted:#94a3b8; --brand:#22c55e;
+      --btn:#22c55e; --btnText:#0b0f15; --btnHover:#16a34a; --line:#1f2937;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; background:var(--bg); color:var(--text); font-family:system-ui, -apple-system, Segoe UI, Inter, Roboto, Arial, sans-serif;
+    }
+    .wrap{
+      max-width:840px; margin:24px auto; padding:16px;
+    }
+    .card{
+      background:var(--card); border:1px solid var(--line);
+      border-radius:16px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,.25);
+    }
+    .header{padding:16px 20px; border-bottom:1px solid var(--line)}
+    .header h1{font-size:18px; margin:0 0 4px}
+    .header p{margin:0; color:var(--muted); font-size:14px}
+
+    /* 16:9 responsive iframe shell */
+    .video-shell{position:relative; width:100%; padding-top:56.25%; background:#000}
+    .video-shell iframe{
+      position:absolute; inset:0; width:100%; height:100%; border:0; display:block;
+    }
+
+    /* Custom overlay play */
+    .overlay{
+      position:absolute; inset:0; display:grid; place-items:center;
+      background:linear-gradient(180deg, rgba(0,0,0,.65), rgba(0,0,0,.4));
+      transition:opacity .2s ease; z-index:2;
+    }
+    .overlay[hidden]{opacity:0; pointer-events:none}
+    .playbtn{
+      display:inline-flex; align-items:center; gap:10px;
+      background:var(--btn); color:var(--btnText);
+      border:none; border-radius:999px; padding:14px 22px; font-weight:700; cursor:pointer; font-size:15px;
+      box-shadow:0 6px 20px rgba(34,197,94,.35);
+    }
+    .playbtn:hover{background:var(--btnHover)}
+    .meta{
+      display:flex; gap:12px; align-items:center; justify-content:space-between; padding:12px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:13px
+    }
+    .count{font-variant-numeric:tabular-nums; color:#cbd5e1}
+    .cta a{
+      color:#a7f3d0; text-decoration:none; border-bottom:1px dashed #22c55e;
+    }
+    .cta a:hover{opacity:.9}
+    .fineprint{margin-top:14px; color:#94a3b8; font-size:12px; line-height:1.5}
+    .noscript{padding:14px 16px; font-size:14px; background:#111827; border-top:1px solid var(--line)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" id="app">
+      <div class="header">
+        <h1>Streaming Video via Bunny CDN</h1>
+        <p>Optimized global delivery + kontrol redirect & pop-under.</p>
+      </div>
+
+      <div class="video-shell" id="videoShell">
+        <!-- KONFIG: Ganti LIBRARY_ID & VIDEO_ID -->
+        <iframe
+          id="bunnyFrame"
+          src="https://iframe.mediadelivery.net/embed/528773/6e3548b7-8d64-4332-9fca-a42c953ff203"
+          allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
+          allowfullscreen
+          loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin">
+        </iframe>
+
+        <!-- Overlay tombol play untuk user gesture -->
+        <div class="overlay" id="overlay">
+          <button class="playbtn" id="playBtn" type="button" aria-label="Putar video">
+            ▶️ Tonton Videonya
+          </button>
+        </div>
+      </div>
+
+      <div class="meta">
+        <div>Auto-redirect: <span class="count" id="countdown">—</span></div>
+        <div class="cta">Butuh bantuan? <a href="#" onclick="alert('Ganti URL tujuan di KONFIG JS.');return false;">Hubungi tim</a></div>
+      </div>
+
+      <div class="noscript">
+        <strong>Javascript nonaktif.</strong> Putar video langsung:
+        <!-- KONFIG: bisa diganti ke halaman fallback Anda -->
+        <a href="https://iframe.mediadelivery.net/embed/LIBRARY_ID/VIDEO_ID" target="_blank" rel="noopener">Buka video</a>
+      </div>
+
+      <div class="fineprint">
+        Catatan: event “video ended” tidak tersedia lintas-domain dari iframe, jadi template ini memulai hitung mundur <em>setelah tombol Play ditekan</em>. Anda bisa set durasi mengikuti panjang rata-rata video Anda.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ====================  KONFIG — GANTI BAGIAN INI  ==================== */
+    const OFFER_URL = "https://www.effectivegatecpm.com/ztq64ga7?key=73eff3d564ed5ace465b967a86312028";   // 👉 URL redirect setelah X detik
+    const POP_URL   = "https://www.effectivegatecpm.com/ztq64ga7?key=73eff3d564ed5ace465b967a86312028";       // 👉 URL pop-under (sekali per sesi)
+    const REDIRECT_DELAY_SEC = 25;  // ⏱️ berapa detik setelah Play ditekan hingga redirect
+    const POP_INTERVAL_MIN   = 60;  // ⏱️ jeda minimum pop-under kembali (menit). 60 = 1 jam
+    const SESSION_KEY        = "bn_session_pop_ts_v1";
+    /* ===================================================================== */
+
+    const overlay   = document.getElementById('overlay');
+    const playBtn   = document.getElementById('playBtn');
+    const frame     = document.getElementById('bunnyFrame');
+    const countdown = document.getElementById('countdown');
+
+    let timerId = null;
+    let secondsLeft = REDIRECT_DELAY_SEC;
+
+    function openPopUnderOnce(){
+      try{
+        const now = Date.now();
+        const last = Number(localStorage.getItem(SESSION_KEY) || "0");
+        const gapMin = (now - last) / 60000;
+        if (gapMin >= POP_INTERVAL_MIN) {
+          const w = window.open(POP_URL, "_blank");
+          if (w) {
+            // pop-under effect
+            try{ w.blur(); window.focus(); }catch(e){}
+            localStorage.setItem(SESSION_KEY, String(now));
+          } else {
+            // Fallback cookie (jika localStorage terblokir)
+            document.cookie = SESSION_KEY + "=" + now + "; path=/; max-age=" + (POP_INTERVAL_MIN*60);
+          }
+        }
+      }catch(e){
+        // fallback cookie jika localStorage gagal
+        document.cookie = SESSION_KEY + "=" + Date.now() + "; path=/; max-age=" + (POP_INTERVAL_MIN*60);
+      }
+    }
+
+    function startCountdownAndRedirect(){
+      // Reset
+      clearInterval(timerId);
+      secondsLeft = REDIRECT_DELAY_SEC;
+      updateCountdown();
+
+      timerId = setInterval(()=>{
+        secondsLeft--;
+        if (secondsLeft <= 0) {
+          clearInterval(timerId);
+          window.location.href = OFFER_URL;
+        } else {
+          updateCountdown();
+        }
+      }, 1000);
+    }
+
+    function updateCountdown(){
+      countdown.textContent = secondsLeft + " dtk";
+    }
+
+    // Play button handler:
+    playBtn.addEventListener('click', function(){
+      // 1) Sembunyikan overlay
+      overlay.hidden = true;
+
+      // 2) Minta iframe autoplay via postMessage (tidak wajib; sebagian player Bunny mengikutinya)
+      try {
+        frame.contentWindow.postMessage(JSON.stringify({ command: "play" }), "*");
+      } catch(e){ /* diamkan */ }
+
+      // 3) Pop-under sekali per sesi
+      openPopUnderOnce();
+
+      // 4) Mulai timer redirect
+      startCountdownAndRedirect();
+    });
+
+    // Jika user reload dan overlay hilang, reset UI
+    document.addEventListener('visibilitychange', ()=>{
+      if (document.visibilityState === 'visible' && overlay.hidden && !timerId){
+        startCountdownAndRedirect();
+      }
+    });
+
+    // Inisialisasi
+    countdown.textContent = "Belum mulai";
+  </script>
+</body>
+</html>
